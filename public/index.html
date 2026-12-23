@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <title>台股三大法人資金流向・四象限動態泡泡圖</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="brand-block">
+        <div class="title-row">
+          <span class="live-dot" id="statusDot" title="資料狀態"></span>
+          <h1>台股三大法人資金流向四象限圖</h1>
+        </div>
+        <p class="subtitle">
+          證交所＋櫃買中心每日盤後籌碼追蹤 ｜ <span class="disclaimer-inline">板塊為自建分類，僅供資金流向參考，不構成買賣建議</span>
+        </p>
+      </div>
+
+      <div class="header-actions">
+        <div class="meta-badges">
+          <span class="meta-chip" id="latestDateBadge">資料日期：載入中…</span>
+          <span class="meta-chip muted" id="updatedAtBadge">更新時間：--</span>
+        </div>
+        <div class="action-btns">
+          <form class="quick-stock-form" id="quickStockForm" title="輸入任一台股代號（如 2330、2548、2491）查看個股估值、營收、EPS 與新聞">
+            <input
+              type="text"
+              id="quickStockInput"
+              class="quick-stock-input"
+              placeholder="🔍 查個股代號 (如 2330)"
+              maxlength="12"
+              aria-label="輸入台股代號查詢個股診斷"
+            />
+          </form>
+          <button type="button" class="btn-ghost" id="btnExportPng" title="下載目前四象限泡泡圖高清 PNG（含日期與免責聲明）">
+            📷 存圖 PNG
+          </button>
+          <button type="button" class="btn-ghost" id="btnRefreshNow" title="立即向證交所與櫃買中心檢查最新收盤資料" hidden>
+            ↻ 立即更新
+          </button>
+          <button type="button" class="btn-ghost" id="btnThemeToggle" aria-label="切換深淺色主題">
+            ☀ 淺色
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Control Bar: Investor Mode + Playback Timeline -->
+    <section class="control-card" aria-label="法人篩選與日期回放控制">
+      <div class="control-top-row">
+        <!-- Investor Filter -->
+        <div class="control-group">
+          <span class="group-label">籌碼口徑</span>
+          <div class="segmented" id="investorTabs" role="tablist">
+            <button type="button" class="seg-btn active" data-investor="a" role="tab" aria-selected="true">三大法人合計</button>
+            <button type="button" class="seg-btn" data-investor="f" role="tab" aria-selected="false">外資</button>
+            <button type="button" class="seg-btn" data-investor="t" role="tab" aria-selected="false">投信</button>
+            <button type="button" class="seg-btn" data-investor="d" role="tab" aria-selected="false">自營商</button>
+          </div>
+        </div>
+
+        <!-- Chart Display Options -->
+        <div class="control-group">
+          <span class="group-label">圖表檢視</span>
+          <div class="segmented compact">
+            <button type="button" class="seg-btn active" id="btnScaleSqrt" title="雙曲開方展開中小型板塊，原點不變，避免巨型權值板塊擠壓其他板塊">智慧展開</button>
+            <button type="button" class="seg-btn" id="btnScaleLinear" title="嚴格等距線性座標">線性座標</button>
+          </div>
+          <div class="segmented compact">
+            <button type="button" class="seg-btn active" data-trail="all" id="btnTrailAll" title="顯示所有已選板塊近15日軌跡">全部軌跡</button>
+            <button type="button" class="seg-btn" data-trail="focus" id="btnTrailFocus" title="僅顯示點選或游標懸停板塊的近15日軌跡">焦點軌跡</button>
+            <button type="button" class="seg-btn" data-trail="none" id="btnTrailNone" title="隱藏移動軌跡">隱藏軌跡</button>
+          </div>
+          <button type="button" class="btn-chip active" id="btnLabelsToggle" title="顯示或隱藏泡泡旁板塊名稱">名稱標籤</button>
+        </div>
+      </div>
+
+      <!-- Date Slider + Playback Row -->
+      <div class="timeline-row">
+        <div class="playback-controls">
+          <button type="button" class="play-btn" id="btnPlay" aria-label="播放或暫停歷史回放">
+            <span id="playIcon">▶</span> <span id="playText">播放</span>
+          </button>
+          <button type="button" class="step-btn" id="btnPrevDay" title="上一個交易日 (←)" aria-label="上一個交易日">◀</button>
+          <button type="button" class="step-btn" id="btnNextDay" title="下一個交易日 (→)" aria-label="下一個交易日">▶</button>
+          <select id="playSpeed" class="speed-select" aria-label="播放速度">
+            <option value="900">0.75x 慢速</option>
+            <option value="520" selected>1x 標準</option>
+            <option value="260">2x 快速</option>
+          </select>
+        </div>
+
+        <div class="slider-wrap">
+          <div class="slider-labels">
+            <span id="sliderMinDate">--</span>
+            <strong class="current-date-pill" id="currentDateLabel">載入中…</strong>
+            <span id="sliderMaxDate">--</span>
+          </div>
+          <input
+            type="range"
+            id="dateSlider"
+            min="0"
+            max="0"
+            value="0"
+            step="1"
+            aria-label="選擇交易日期"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- NEW: Quadrant Rotation Radar (Daily Signal Strip) -->
+    <section class="radar-card" id="rotationRadarCard" aria-label="當日象限輪動轉折雷達">
+      <div class="radar-header">
+        <span class="radar-badge">⚡ 象限轉折雷達</span>
+        <span class="radar-sub">比較 <strong id="radarPrevDate">--</strong> → <strong id="radarCurrDate">--</strong> 跨象限異動板塊（點擊直接定位泡泡與成分股）</span>
+      </div>
+      <div class="radar-list" id="rotationRadarList">
+        <!-- Populated dynamically -->
+      </div>
+    </section>
+
+    <!-- Two-Level Sector Menu (Category Column + Aligned Grid of Sub-sectors) -->
+    <section class="menu-card" aria-label="兩層板塊選單">
+      <div class="menu-header">
+        <div class="menu-title-wrap">
+          <h2>板塊篩選選單</h2>
+          <span class="menu-hint">點大類＝細項全選／再點全取消；細項可個別多選、跨類混選（已選 <strong id="selectedCount">0</strong> / <span id="totalSectorCount">0</span>）</span>
+        </div>
+        <div class="menu-quick-actions" id="quickFilterBar">
+          <button type="button" class="btn-mini" id="btnSelectAll">全選全部</button>
+          <button type="button" class="btn-mini" id="btnClearAll">全部取消</button>
+          <span class="quick-divider"></span>
+          <button type="button" class="btn-mini qf-btn" data-qf="rising" title="只勾選目前位於右上【漲潮】象限的板塊">🔴 漲潮</button>
+          <button type="button" class="btn-mini qf-btn" data-qf="stabilizing" title="只勾選目前位於左上【止跌】象限的板塊">🟡 止跌</button>
+          <button type="button" class="btn-mini qf-btn" data-qf="cooling" title="只勾選目前位於右下【降溫】象限的板塊">🔵 降溫</button>
+          <button type="button" class="btn-mini qf-btn" data-qf="ebbing" title="只勾選目前位於左下【退潮】象限的板塊">🟢 退潮</button>
+          <button type="button" class="btn-mini qf-btn" data-qf="consensus_buy" title="只勾選近5日外資與投信同步淨買超的板塊">🔥 土洋同買</button>
+          <button type="button" class="btn-mini qf-btn" data-qf="rotated" title="只勾選當日剛跨象限轉折的板塊">🔄 當日轉象限</button>
+        </div>
+      </div>
+
+      <div class="two-tier-menu" id="twoTierMenu">
+        <!-- Populated dynamically by app.js -->
+      </div>
+    </section>
+
+    <!-- Four-Quadrant Bubble Chart -->
+    <section class="chart-card" aria-label="四象限資金流向泡泡圖">
+      <div class="chart-toolbar">
+        <div class="legend-bar">
+          <div class="legend-section">
+            <span class="legend-title">泡泡大類色（固定）：</span>
+            <div class="category-legend" id="categoryLegend"></div>
+          </div>
+          <div class="legend-section">
+            <span class="legend-title">近15日軌跡象限色（越舊越淡）：</span>
+            <div class="quadrant-legend">
+              <span class="q-badge q-rising"><i class="q-line"></i>右上・漲潮紅</span>
+              <span class="q-badge q-stabilizing"><i class="q-line"></i>左上・止跌黃</span>
+              <span class="q-badge q-cooling"><i class="q-line"></i>右下・降溫藍</span>
+              <span class="q-badge q-ebbing"><i class="q-line"></i>左下・退潮綠</span>
+            </div>
+          </div>
+        </div>
+        <div class="chart-kpi-summary" id="quadrantCounts">
+          <!-- Populated dynamically: counts in each quadrant -->
+        </div>
+      </div>
+
+      <div class="canvas-container" id="canvasContainer">
+        <canvas id="bubbleCanvas"></canvas>
+
+        <!-- Floating Zoom & Pan Controls -->
+        <div class="canvas-zoom-controls" aria-label="畫布縮放控制">
+          <button type="button" class="zoom-btn" id="btnZoomIn" title="放大視角 (滾輪往上)">＋</button>
+          <button type="button" class="zoom-btn" id="btnZoomOut" title="縮小視角 (滾輪往下)">－</button>
+          <button type="button" class="zoom-btn" id="btnZoomReset" title="重設視角至原點置中">⟲</button>
+        </div>
+
+        <div class="chart-empty-overlay" id="chartEmptyOverlay" hidden>
+          請從上方板塊選單至少勾選一個板塊以顯示泡泡與軌跡
+        </div>
+        <div class="chart-tooltip" id="chartTooltip" hidden></div>
+      </div>
+
+      <div class="chart-footnote">
+        <span>● <strong>X 軸</strong>：近 5 日<span class="js-inv-name">三大法人</span>淨買賣超金額（右買超、左賣超）</span>
+        <span>● <strong>Y 軸</strong>：資金加速程度（近 5 日日均淨流向 − 前 20 日日均淨流向）</span>
+        <span>● <strong>操作</strong>：點擊泡泡看成分股 ｜ 支援滾輪縮放與拖曳平移視角</span>
+      </div>
+    </section>
+
+    <!-- Selected Sector Detail & Constituent Stocks Drawer / Card -->
+    <section class="detail-card" id="sectorDetailCard" aria-label="板塊明細與成分股">
+      <div class="detail-placeholder" id="detailPlaceholder">
+        <div class="placeholder-icon">◎</div>
+        <div>
+          <h3>點擊上方任一顆泡泡、轉折雷達標籤或下方排行表，查看板塊明細與代表成分股</h3>
+          <p>將顯示該板塊於所選日期的三大法人拆解、土洋共識、買超擴散度、近 5 日板塊漲跌幅與各成分股貢獻。</p>
+        </div>
+      </div>
+
+      <div class="detail-content" id="detailContent" hidden>
+        <div class="detail-header">
+          <div class="detail-title-group">
+            <span class="cat-pill" id="detailCatPill">--</span>
+            <h2 id="detailSectorName">--</h2>
+            <span class="quad-pill" id="detailQuadPill">--</span>
+            <span class="consensus-pill" id="detailConsensusPill">--</span>
+            <span class="detail-date-tag" id="detailDateTag">--</span>
+          </div>
+          <button type="button" class="btn-close-detail" id="btnCloseDetail" aria-label="關閉板塊明細">✕ 收合明細</button>
+        </div>
+
+        <div class="detail-metrics-grid" id="detailMetricsGrid">
+          <!-- KPI boxes populated dynamically -->
+        </div>
+
+        <div class="detail-subgrid">
+          <!-- Breakdown of Foreign / Trust / Dealer 5D flow -->
+          <div class="subpanel">
+            <h3>三大法人近 5 日買賣超拆解</h3>
+            <div class="insti-bars" id="detailInstiBars"></div>
+          </div>
+          <!-- 15-day mini bar sparkline -->
+          <div class="subpanel">
+            <h3>近 15 個交易日單日淨流向（<span class="js-inv-name">三大法人</span>）</h3>
+            <div class="mini-bars-wrap" id="detailMiniBars"></div>
+          </div>
+        </div>
+
+        <div class="constituents-wrap">
+          <div class="constituents-header">
+            <h3>代表成分股籌碼明細（<span id="detailStockCount">0</span> 檔）</h3>
+            <span class="unit-note">💡 點擊任一檔個股可開啟「本益比河流、營收、EPS 與新聞」深度診斷 ｜ 單位：億元</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="constituentTable">
+              <thead>
+                <tr>
+                  <th data-csort="code">代號 / 名稱</th>
+                  <th data-csort="close" class="num">收盤價</th>
+                  <th data-csort="chgPct" class="num">當日漲跌</th>
+                  <th data-csort="ret5Pct" class="num">近5日漲跌</th>
+                  <th data-csort="day1" class="num">當日淨流向</th>
+                  <th data-csort="day5" class="num active-sort">近5日選取法人 ↓</th>
+                  <th data-csort="f5" class="num">外資近5日</th>
+                  <th data-csort="t5" class="num">投信近5日</th>
+                  <th data-csort="d5" class="num">自營商近5日</th>
+                  <th class="bar-col">板塊內比重</th>
+                </tr>
+              </thead>
+              <tbody id="constituentTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sector Ranking Table -->
+    <section class="ranking-card" aria-label="板塊資金流向排行表">
+      <div class="ranking-header">
+        <div>
+          <h2>板塊資金流向排行表</h2>
+          <p class="ranking-sub">對應日期：<strong id="rankingDateLabel">--</strong> ｜ 口徑：<strong class="js-inv-name">三大法人合計</strong>（點擊任一列可定位泡泡並展開成分股）</p>
+        </div>
+        <div class="ranking-controls">
+          <label class="toggle-check">
+            <input type="checkbox" id="chkRankOnlySelected" checked />
+            <span>僅列已勾選板塊</span>
+          </label>
+          <input type="search" id="rankSearchInput" class="search-input" placeholder="搜尋板塊或成分股…" aria-label="搜尋板塊或成分股" />
+          <button type="button" class="btn-mini" id="btnExportCsv" title="匯出目前日期所有板塊指標 CSV 檔">⬇ 匯出 CSV</button>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="data-table ranking-table" id="rankingTable">
+          <thead>
+            <tr>
+              <th class="rank-col">#</th>
+              <th data-rsort="name">板塊名稱</th>
+              <th data-rsort="category">大類</th>
+              <th data-rsort="quadrant">目前象限</th>
+              <th data-rsort="consensus">土洋動態</th>
+              <th data-rsort="x5d" class="num active-sort">近5日淨買賣超(X) ↓</th>
+              <th data-rsort="yAccel" class="num">資金加速程度(Y)</th>
+              <th data-rsort="day1" class="num">當日淨買賣超</th>
+              <th data-rsort="breadthRatio" class="num">買超擴散度</th>
+              <th data-rsort="ret5Pct" class="num">近5日均漲跌</th>
+              <th>近5日領頭成分股</th>
+            </tr>
+          </thead>
+          <tbody id="rankingTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Footer Disclaimer -->
+    <footer class="app-footer">
+      <p class="disclaimer-box">
+        ⚠ 聲明：<strong>板塊為自建分類，僅供資金流向參考，不構成買賣建議。</strong>
+        資料來源為臺灣證券交易所（TWSE）與證券櫃檯買賣中心（TPEx）每日盤後公開三大法人買賣超股數與收盤行情，個股買賣超金額以「每日買賣超股數 × 當日成交均價（無成交均價則採收盤價）」估算加總。
+      </p>
+    </footer>
+  </div>
+
+  <!-- Individual Stock Deep-Dive Modal -->
+  <div class="stock-modal-overlay" id="stockModalOverlay" hidden aria-modal="true" role="dialog" aria-label="個股估值與基本面深度診斷">
+    <div class="stock-modal-dialog" id="stockModalDialog">
+      <!-- Modal Top Header -->
+      <div class="smodal-header">
+        <div class="smodal-title-wrap">
+          <span class="smodal-badge">個股</span>
+          <h2 id="smStockName">--</h2>
+          <span class="smodal-symbol" id="smStockSymbol">----.TW</span>
+          <div class="smodal-sector-tags" id="smSectorTags"></div>
+        </div>
+        <div class="smodal-actions">
+          <button type="button" class="btn-mini" id="btnSmRefresh" title="強制重新抓取最新財報、本益比與新聞">↻ 更新資料</button>
+          <button type="button" class="smodal-close-btn" id="btnSmClose" aria-label="關閉個股視窗">✕</button>
+        </div>
+      </div>
+
+      <!-- Optional Peer Switcher Bar -->
+      <div class="smodal-peers-bar" id="smPeersBar" hidden></div>
+
+      <!-- Loading / Error State -->
+      <div class="smodal-loading" id="smLoadingState" hidden>
+        <div class="sm-spinner"></div>
+        <p id="smLoadingText">正在彙整近 5 年本益比河流、月營收、季度 EPS 與最新新聞…</p>
+      </div>
+
+      <!-- Main 2-Column Diagnostic Body -->
+      <div class="smodal-body" id="smBodyContent">
+        <!-- Left Sidebar Cards -->
+        <aside class="smodal-sidebar">
+          <!-- Card 1: Valuation Status -->
+          <div class="sm-side-card val-status-card" id="smValuationCard">
+            <div class="sm-card-eyebrow">評價狀態（<span id="smValRangeLabel">近 2 年</span>）</div>
+            <div class="sm-status-headline" id="smValHeadline">--</div>
+            <p class="sm-status-desc" id="smValDesc">--</p>
+            <div class="sm-kv-list" id="smValKvList"></div>
+          </div>
+
+          <!-- Card 2: Enterprise Quality -->
+          <div class="sm-side-card quality-status-card" id="smQualityCard">
+            <div class="sm-card-eyebrow-row">
+              <span class="sm-card-eyebrow">企業體質</span>
+              <span class="sm-tag-mini" id="smMarketTag">上市</span>
+            </div>
+            <div class="sm-status-headline" id="smQualHeadline">--</div>
+            <p class="sm-status-desc" id="smQualDesc">--</p>
+            <div class="sm-kv-list" id="smQualKvList"></div>
+          </div>
+
+          <!-- Card 3: Quote & Institutional Flow Snapshot -->
+          <div class="sm-side-card" id="smQuoteCard">
+            <div class="sm-card-eyebrow">報價與法人籌碼速覽</div>
+            <div class="sm-kv-list" id="smQuoteKvList"></div>
+          </div>
+        </aside>
+
+        <!-- Right Main Content -->
+        <main class="smodal-main">
+          <!-- Analyst View Synthesis Banner -->
+          <div class="sm-analyst-box">
+            <div class="sm-analyst-title">ANALYST VIEW · 估值、基本面與籌碼綜合結論</div>
+            <p class="sm-analyst-text" id="smAnalystText">正在整理估值結論…</p>
+          </div>
+
+          <!-- Main Tabs Navigation -->
+          <div class="sm-tabs-nav" id="smTabsNav" role="tablist">
+            <button type="button" class="sm-tab-btn active" data-smtab="valuation" role="tab">⚖️ 估值與本益比</button>
+            <button type="button" class="sm-tab-btn" data-smtab="chips" role="tab">📈 技術線圖與籌碼</button>
+            <button type="button" class="sm-tab-btn" data-smtab="fundamentals" role="tab">📊 營收與 EPS 基本面</button>
+            <button type="button" class="sm-tab-btn" data-smtab="news" role="tab">📰 個股新聞</button>
+          </div>
+
+          <!-- TAB 1: Valuation & PE River / Historical PE -->
+          <div class="sm-tab-panel" id="smPanelValuation">
+            <div class="sm-chart-controls">
+              <div class="sm-ctrl-group">
+                <span class="sm-ctrl-lbl">圖表：</span>
+                <div class="segmented compact" id="smValChartType">
+                  <button type="button" class="seg-btn active" data-vtype="river">本益比河流圖</button>
+                  <button type="button" class="seg-btn" data-vtype="pe_line">過去 vs 現在本益比</button>
+                </div>
+              </div>
+              <div class="sm-ctrl-rows-right">
+                <div class="sm-ctrl-group">
+                  <span class="sm-ctrl-lbl">週期：</span>
+                  <div class="segmented compact" id="smValFreq">
+                    <button type="button" class="seg-btn" data-vfreq="D">日線</button>
+                    <button type="button" class="seg-btn active" data-vfreq="W">週線</button>
+                  </div>
+                </div>
+                <div class="sm-ctrl-group">
+                  <span class="sm-ctrl-lbl">範圍：</span>
+                  <div class="segmented compact" id="smValYears">
+                    <button type="button" class="seg-btn" data-vyears="1">1年</button>
+                    <button type="button" class="seg-btn active" data-vyears="2">2年</button>
+                    <button type="button" class="seg-btn" data-vyears="3">3年</button>
+                    <button type="button" class="seg-btn" data-vyears="5">5年</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="sm-legend-row" id="smValLegend"></div>
+
+            <div class="sm-canvas-wrap">
+              <canvas id="smValuationCanvas"></canvas>
+              <div class="sm-canvas-tooltip" id="smValTooltip" hidden></div>
+            </div>
+
+            <div class="sm-bands-grid" id="smPeBandsGrid"></div>
+          </div>
+
+          <!-- TAB 2: Monthly Revenue & Quarterly EPS -->
+          <div class="sm-tab-panel" id="smPanelFundamentals" hidden>
+            <div class="sm-fund-section">
+              <div class="sm-sec-head">
+                <h3>單季 EPS 與近四季累計 TTM EPS 走勢</h3>
+                <span class="unit-note">柱狀：單季 EPS（元）｜折線：近四季累計 TTM EPS（元）</span>
+              </div>
+              <div class="sm-canvas-wrap sm-canvas-short">
+                <canvas id="smEpsCanvas"></canvas>
+              </div>
+            </div>
+
+            <div class="sm-fund-section">
+              <div class="sm-sec-head">
+                <h3>每月營業收入與年增率（YoY%）</h3>
+                <span class="unit-note">柱狀：單月營收（億元）｜折線：年增率 YoY（%）</span>
+              </div>
+              <div class="sm-canvas-wrap sm-canvas-short">
+                <canvas id="smRevCanvas"></canvas>
+              </div>
+            </div>
+
+            <div class="sm-fund-tables-grid">
+              <div>
+                <h4 class="sm-table-title">近 12 季獲利與三率明細</h4>
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>季度</th>
+                        <th class="num">單季EPS</th>
+                        <th class="num">近四季EPS</th>
+                        <th class="num">EPS年增</th>
+                        <th class="num">季營收(億)</th>
+                        <th class="num">毛利率</th>
+                        <th class="num">營益率</th>
+                      </tr>
+                    </thead>
+                    <tbody id="smQuarterTbody"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <h4 class="sm-table-title">近 12 個月營收明細</h4>
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>年月</th>
+                        <th class="num">單月營收(億)</th>
+                        <th class="num">月增 MoM</th>
+                        <th class="num">年增 YoY</th>
+                        <th class="num">累計年增</th>
+                      </tr>
+                    </thead>
+                    <tbody id="smMonthRevTbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: Stock News -->
+          <div class="sm-tab-panel" id="smPanelNews" hidden>
+            <div class="sm-news-toolbar" id="smNewsFilterBar">
+              <button type="button" class="btn-mini active" data-nkw="">全部新聞</button>
+              <button type="button" class="btn-mini" data-nkw="營收">營收</button>
+              <button type="button" class="btn-mini" data-nkw="EPS|獲利|財報">EPS・財報</button>
+              <button type="button" class="btn-mini" data-nkw="法說|展望">法說・展望</button>
+              <button type="button" class="btn-mini" data-nkw="外資|投信|法人|目標價">法人・目標價</button>
+              <button type="button" class="btn-mini" data-nkw="配息|股利|殖利率">股利・殖利率</button>
+            </div>
+            <div class="sm-news-list" id="smNewsList"></div>
+          </div>
+
+          <!-- TAB 4: Technical Candlestick, Intraday & Institutional Chips -->
+          <div class="sm-tab-panel" id="smPanelChips" hidden>
+            <!-- Top Mode & Timeframe Toolbar -->
+            <div class="sm-tech-toolbar">
+              <div class="segmented compact" id="smTechViewMode">
+                <button type="button" class="seg-btn active" data-tmode="kline">🕯️ K線技術線圖</button>
+                <button type="button" class="seg-btn" data-tmode="intraday">⚡ 當日走勢圖</button>
+                <button type="button" class="seg-btn" data-tmode="inst_flow">🏦 法人買賣超圖</button>
+              </div>
+
+              <!-- Controls shown in K-Line Mode -->
+              <div class="sm-kline-controls" id="smKlineControls">
+                <div class="sm-ctrl-group">
+                  <span class="sm-ctrl-lbl">範圍：</span>
+                  <div class="segmented compact" id="smKlineRange">
+                    <button type="button" class="seg-btn" data-krange="0.25">3月</button>
+                    <button type="button" class="seg-btn" data-krange="0.5">半年</button>
+                    <button type="button" class="seg-btn active" data-krange="1">1年</button>
+                    <button type="button" class="seg-btn" data-krange="3">3年</button>
+                    <button type="button" class="seg-btn" data-krange="5">5年</button>
+                  </div>
+                </div>
+                <div class="sm-ctrl-group">
+                  <span class="sm-ctrl-lbl">週期：</span>
+                  <div class="segmented compact" id="smKlineFreq">
+                    <button type="button" class="seg-btn active" data-kfreq="D">日K</button>
+                    <button type="button" class="seg-btn" data-kfreq="W">週K</button>
+                    <button type="button" class="seg-btn" data-kfreq="M">月K</button>
+                  </div>
+                </div>
+                <div class="sm-ctrl-group">
+                  <span class="sm-ctrl-lbl">副圖：</span>
+                  <div class="segmented compact" id="smSubIndicator">
+                    <button type="button" class="seg-btn active" data-subind="vol">成交量</button>
+                    <button type="button" class="seg-btn" data-subind="kd">KD</button>
+                    <button type="button" class="seg-btn" data-subind="macd">MACD</button>
+                    <button type="button" class="seg-btn" data-subind="rsi">RSI</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live OHLCV / Intraday Readout Strip -->
+            <div class="sm-ohlc-strip" id="smTechReadout">--</div>
+
+            <!-- Main High-DPI Technical / Intraday / Institutional Canvas -->
+            <div class="sm-canvas-wrap sm-canvas-tech">
+              <canvas id="smChipsCanvas"></canvas>
+            </div>
+
+            <!-- Institutional Summary KPIs & Table below -->
+            <div class="sm-chips-kpis" id="smChipsKpis" style="margin-top:14px"></div>
+            <h4 class="sm-table-title" style="margin-top:14px">近期每日三大法人買賣超明細（單位：億元）</h4>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>日期</th>
+                    <th class="num">收盤價</th>
+                    <th class="num">漲跌</th>
+                    <th class="num">三大合計</th>
+                    <th class="num">外資</th>
+                    <th class="num">投信</th>
+                    <th class="num">自營商</th>
+                  </tr>
+                </thead>
+                <tbody id="smChipsTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <script src="./stock_modal.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
