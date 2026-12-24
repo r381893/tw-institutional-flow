@@ -27,6 +27,10 @@ cat > "$PLIST_DEST" <<EOF
   <key>WorkingDirectory</key>
   <string>${PROJECT_DIR}</string>
 
+  <!-- 開機登入時自動檢查並補齊關機期間缺漏的交易日 -->
+  <key>RunAtLoad</key>
+  <true/>
+
   <!-- 週一至週五 16:40 自動抓盤後資料，並於 17:35 補檢一次（已同步則 1 秒跳過） -->
   <key>StartCalendarInterval</key>
   <array>

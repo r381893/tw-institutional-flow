@@ -2000,6 +2000,7 @@
     }
     const data = await resp.json();
     state.raw = data;
+    window.__TW_MARKET_FLOW__ = data;
     buildSeriesCache(data);
 
     if (!preserveSelection) {

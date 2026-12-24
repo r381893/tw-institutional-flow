@@ -1673,6 +1673,94 @@
         .join("");
   }
 
+  function buildStaticFallbackPayload(code) {
+    const raw = window.__TW_MARKET_FLOW__;
+    if (!raw || !raw.stock_daily || !raw.stock_daily[code]) return null;
+    const sd = raw.stock_daily[code];
+    const dates = raw.dates || [];
+    const n = dates.length;
+    let name = code;
+    let market = "TWSE";
+    const sectors = [];
+    for (const sec of raw.sectors || []) {
+      const found = sec.stocks.find((st) => st.code === code);
+      if (found) {
+        name = found.name;
+        market = found.market || "TWSE";
+        sectors.push({ id: sec.id, name: sec.name, category: sec.category, peers: sec.stocks });
+      }
+    }
+    const inst = [];
+    for (let i = 0; i < n; i++) {
+      inst.push({
+        d: dates[i],
+        c: sd.c[i],
+        chg: sd.p[i],
+        f: Number((sd.f[i] / 10000).toFixed(3)),
+        t: Number((sd.t[i] / 10000).toFixed(3)),
+        dl: Number((sd.d[i] / 10000).toFixed(3)),
+        tot: Number((sd.a[i] / 10000).toFixed(3)),
+      });
+    }
+    const lastC = sd.c[n - 1] || null;
+    const lastChg = sd.p[n - 1] || 0;
+    const prevC = lastC !== null ? lastC - lastChg : null;
+    const prices = sd.c.filter((v) => v !== null && v > 0);
+    const ohlcv = dates
+      .map((d, idx) => (sd.c[idx] ? [d, sd.c[idx], sd.c[idx], sd.c[idx], sd.c[idx], 0] : null))
+      .filter(Boolean);
+
+    return {
+      ok: true,
+      static_mode: true,
+      code,
+      name,
+      market,
+      symbol: market === "TPEX" ? `${code}.TWO` : `${code}.TW`,
+      sectors,
+      quote: {
+        price: lastC,
+        change: lastChg,
+        change_pct: prevC && prevC > 0 ? Number(((lastChg / prevC) * 100).toFixed(2)) : null,
+        market_cap_yi: null,
+        high_52w: prices.length ? Math.max(...prices) : null,
+        low_52w: prices.length ? Math.min(...prices) : null,
+        current_pe: null,
+        forward_pe: null,
+        pbr: null,
+        dividend_yield: null,
+        ttm_eps: null,
+      },
+      quality: {},
+      valuation_series: [],
+      ohlcv_5y: ohlcv,
+      intraday: {},
+      quarterly: [],
+      monthly_revenue: [],
+      news: [
+        {
+          title: `前往 Yahoo奇摩股市查看 ${code} ${name} 即時當日走勢與技術 K 線`,
+          source: "Yahoo奇摩股市",
+          published_at: "外部快捷連結",
+          url: `https://tw.stock.yahoo.com/quote/${code}.${market === "TPEX" ? "TWO" : "TW"}/technical-analysis`,
+        },
+        {
+          title: `前往 鉅亨網 Anue 查看 ${code} ${name} 月營收、EPS 與本益比河流`,
+          source: "鉅亨網台股",
+          published_at: "外部快捷連結",
+          url: `https://invest.cnyes.com/twstock/TWS/${code}/fundamentals`,
+        },
+        {
+          title: `前往 Google 新聞搜尋「${code} ${name}」最新即時新聞`,
+          source: "Google 財經新聞",
+          published_at: "外部快捷連結",
+          url: `https://news.google.com/search?q=${encodeURIComponent(code + " " + name)}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant`,
+        },
+      ],
+      institutional: inst,
+    };
+  }
+
   async function openStockModal(code, peerList = null, forceRefresh = false) {
     if (!code) return;
     mState.code = String(code).trim().toUpperCase();
@@ -1688,14 +1776,34 @@
     dom.loadingText.textContent = `正在載入 ${mState.code} 當日走勢、5年K線、本益比河流、營收EPS與新聞…`;
 
     try {
-      const url = `/api/stock/${encodeURIComponent(mState.code)}${forceRefresh ? "?refresh=1" : ""}`;
-      const resp = await fetch(url);
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}（請確認透過本機 server.py 開啟）`);
+      let data = null;
+      try {
+        const url = `/api/stock/${encodeURIComponent(mState.code)}${forceRefresh ? "?refresh=1" : ""}`;
+        const resp = await fetch(url);
+        if (resp.ok) {
+          const js = await resp.json();
+          if (js && js.ok) data = js;
+        }
+      } catch (_) {
+        // Fallback below for static GitHub Pages mode
       }
-      const data = await resp.json();
-      if (!data.ok) {
-        throw new Error(data.error || "查詢失敗");
+
+      if (!data) {
+        data = buildStaticFallbackPayload(mState.code);
+        if (data) {
+          mState.activeTab = "chips";
+          mState.techMode = "inst_flow";
+          dom.tabsNav
+            .querySelectorAll(".sm-tab-btn")
+            .forEach((b) => b.classList.toggle("active", b.dataset.smtab === "chips"));
+          dom.techViewMode
+            .querySelectorAll(".seg-btn")
+            .forEach((b) => b.classList.toggle("active", b.dataset.tmode === "inst_flow"));
+        }
+      }
+
+      if (!data) {
+        throw new Error("目前為純靜態雲端網頁模式，僅支援預載成分股籌碼或請於本機 server.py 開啟完整 5 年資料庫");
       }
 
       mState.data = data;
@@ -1710,6 +1818,9 @@
       dom.bodyContent.hidden = false;
 
       renderSidebarsAndAnalyst();
+      if (data.static_mode) {
+        dom.analystText.innerHTML = `【雲端靜態看盤模式】目前顯示本資料庫近 85 日三大法人籌碼明細；完整 5 年本益比河流與 1 分鐘走勢可切至「📰 個股新聞」點擊 Yahoo股市／鉅亨網外部快捷連結查看，或於本機 Mac 開啟。`;
+      }
       renderActiveTab();
     } catch (err) {
       dom.loadingText.textContent = `無法取得 ${mState.code} 個股深度資料：${err.message}`;
