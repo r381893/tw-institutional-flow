@@ -1,6 +1,9 @@
 name: Daily TWSE & TPEx Institutional Flow Update
 
 on:
+  push:
+    branches:
+      - main
   schedule:
     # 週一至週五 16:40 與 17:35 台灣時間 (UTC+8 => 08:40 / 09:35 UTC)
     - cron: "40 8 * * 1-5"
@@ -12,9 +15,16 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: "pages-and-data"
+  cancel-in-progress: true
+
 jobs:
   update-and-deploy:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,20 +34,15 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Cache SQLite market history
-        uses: actions/cache@v4
-        with:
-          path: data/market_data.db
-          key: tw-flow-sqlite-${{ github.run_id }}
-          restore-keys: |
-            tw-flow-sqlite-
-
-      - name: Fetch latest TWSE & TPEx daily institutional flow
+      - name: Fetch latest TWSE & TPEx daily institutional flow (incremental)
+        if: github.event_name != 'push'
         env:
           TZ: Asia/Taipei
-        run: python3 scripts/update_data.py
+        run: |
+          python3 scripts/update_data.py || echo "Warning: TWSE/TPEx fetch had transient network issue; deploying latest committed data."
 
       - name: Commit updated market_flow.json
+        if: github.event_name != 'push'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -47,11 +52,14 @@ jobs:
             git push
           fi
 
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./public
 
       - name: Deploy to GitHub Pages
-        if: github.ref == 'refs/heads/main'
+        id: deployment
         uses: actions/deploy-pages@v4

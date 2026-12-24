@@ -583,6 +583,77 @@ def export_frontend_json(conn: sqlite3.Connection) -> None:
     )
 
 
+def seed_db_from_exported_json(conn: sqlite3.Connection) -> None:
+    """If SQLite DB is empty (e.g., fresh CI runner), seed from existing public/data/market_flow.json."""
+    existing_cnt = conn.execute("SELECT COUNT(*) FROM synced_dates").fetchone()[0]
+    if existing_cnt > 0 or not EXPORT_PATH.exists():
+        return
+
+    try:
+        payload = json.loads(EXPORT_PATH.read_text(encoding="utf-8"))
+        dates = payload.get("dates", [])
+        stock_daily = payload.get("stock_daily", {})
+        sectors = payload.get("sectors", [])
+        if not dates or not stock_daily:
+            return
+
+        meta_map: Dict[str, Tuple[str, str]] = {}
+        for sec in sectors:
+            for st in sec.get("stocks", []):
+                meta_map[st["code"]] = (st.get("name", st["code"]), st.get("market", "TWSE"))
+
+        rows_to_insert = []
+        for idx, d in enumerate(dates):
+            for code, arrs in stock_daily.items():
+                name, market = meta_map.get(code, (code, "TWSE"))
+                cp = arrs["c"][idx]
+                chg = arrs["p"][idx]
+                f_amt = float(arrs["f"][idx]) * 10000.0
+                t_amt = float(arrs["t"][idx]) * 10000.0
+                d_amt = float(arrs["d"][idx]) * 10000.0
+                tot_amt = float(arrs["a"][idx]) * 10000.0
+                eff_p = cp if (cp and cp > 0) else 1.0
+                rows_to_insert.append(
+                    (
+                        d,
+                        code,
+                        name,
+                        market,
+                        cp,
+                        cp,
+                        chg,
+                        int(round(f_amt / eff_p)),
+                        int(round(t_amt / eff_p)),
+                        int(round(d_amt / eff_p)),
+                        int(round(tot_amt / eff_p)),
+                        f_amt,
+                        t_amt,
+                        d_amt,
+                        tot_amt,
+                    )
+                )
+
+        now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO daily_stock_flow (
+                    date, code, name, market, close_price, vwap_price, change_price,
+                    foreign_shares, trust_shares, dealer_shares, total_shares,
+                    foreign_amt, trust_amt, dealer_amt, total_amt
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows_to_insert,
+            )
+            conn.executemany(
+                "INSERT OR REPLACE INTO synced_dates (date, twse_count, tpex_count, synced_at) VALUES (?, ?, ?, ?)",
+                [(d, len(stock_daily), 0, now_str) for d in dates],
+            )
+        logging.info("Seeded SQLite from existing %s (%d trading dates, %d stocks).", EXPORT_PATH.name, len(dates), len(stock_daily))
+    except Exception as exc:
+        logging.warning("Could not seed SQLite from %s: %s", EXPORT_PATH, exc)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Update TWSE/TPEx institutional flow data.")
     parser.add_argument(
@@ -602,6 +673,7 @@ def main() -> None:
     conn = sqlite3.connect(DB_PATH)
     try:
         init_db(conn)
+        seed_db_from_exported_json(conn)
         if not args.recompute_only:
             existing_dates = [
                 r[0] for r in conn.execute("SELECT date FROM synced_dates ORDER BY date ASC").fetchall()
